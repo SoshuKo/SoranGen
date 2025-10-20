@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ソラン語 単語生成器 | IPA→カタカナ対応</title>
+  <style>
+    :root { --bg:#0b1020; --panel:#121a33; --muted:#8ea2c6; --fg:#e6edff; --accent:#6ea8fe; --accent2:#b28dff; }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Noto Sans JP, Hiragino Kaku Gothic ProN, "ヒラギノ角ゴ ProN W3", Meiryo, sans-serif; background:linear-gradient(135deg,#0b1020,#101831 60%,#0b1020); color:var(--fg)}
+    header{padding:24px 16px 8px}
+    h1{margin:0;font-size:22px;letter-spacing:0.02em}
+    p.sub{margin:6px 0 0; color:var(--muted); font-size:13px}
+
+    .wrap{padding:12px 16px 36px;}
+    .panel{background:var(--panel); border:1px solid #1d2950; border-radius:16px; padding:16px; box-shadow: 0 10px 30px rgba(0,0,0,.25)}
+    .controls{display:grid; grid-template-columns: repeat(auto-fit, minmax(140px,1fr)); gap:12px; align-items:end}
+    label{font-size:12px; color:var(--muted); display:block; margin-bottom:6px}
+    input[type="number"], input[type="text"], select{width:100%; padding:10px 12px; border-radius:10px; border:1px solid #2a3a74; background:#0e1530; color:var(--fg)}
+    .row{display:flex; gap:10px; flex-wrap:wrap}
+    button{cursor:pointer; border:0; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#0a0e20; font-weight:700; padding:10px 14px; border-radius:12px; box-shadow:0 6px 24px rgba(110,168,254,.3); transition:.2s transform ease}
+    button.secondary{background:#0e1530; color:var(--fg); border:1px solid #2a3a74; box-shadow:none}
+    button:hover{transform:translateY(-1px)}
+    .actions{display:flex; gap:10px; flex-wrap:wrap}
+
+    table{width:100%; border-collapse:separate; border-spacing:0 8px; margin-top:16px}
+    thead th{font-size:12px; color:var(--muted); text-align:left; padding:0 10px}
+    tbody tr{background:#0e1530; border:1px solid #1d2950}
+    tbody td{padding:10px 12px; border-top:1px solid #1d2950; border-bottom:1px solid #1d2950}
+    tbody tr td:first-child{border-left:1px solid #1d2950; border-top-left-radius:12px; border-bottom-left-radius:12px}
+    tbody tr td:last-child{border-right:1px solid #1d2950; border-top-right-radius:12px; border-bottom-right-radius:12px}
+
+    .small{font-size:12px; color:var(--muted)}
+    .mono{font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}
+    .badge{background:#1a254d; color:#bcd0ff; padding:2px 8px; border-radius:999px; font-size:11px; margin-left:6px}
+    .footer{margin-top:14px; color:var(--muted); font-size:12px}
+
+    .note{margin-top:12px; font-size:12px; color:#bcd0ff}
+    .sep{height:1px; background:#1d2950; margin:14px 0}
+    .hint{color:#9cb8ff}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ソラン語 単語生成器 <span class="badge">IPA→カタカナ対応</span></h1>
+    <p class="sub">指定の音韻体系・声調・ゼロ頭子音規則に準拠。複雑な母音ほど低頻度で出現します。</p>
+  </header>
+  <div class="wrap">
+    <div class="panel">
+      <div class="controls">
+        <div>
+          <label>生成語数</label>
+          <input id="count" type="number" min="1" max="5000" value="30" />
+        </div>
+        <div>
+          <label>乱数シード（任意）</label>
+          <input id="seed" type="text" placeholder="例: 20251020" />
+        </div>
+        <div>
+          <label>出力オプション</label>
+          <select id="toneStyle">
+            <option value="chao" selected>IPA末尾にChao数字 (⁵⁵/⁵¹/¹⁵/¹¹)</option>
+            <option value="none">トーン表記なし</option>
+          </select>
+        </div>
+        <div class="row">
+          <button id="btnGen">生成</button>
+          <button id="btnCsv" class="secondary">CSVダウンロード</button>
+          <button id="btnCopy" class="secondary">表をコピー</button>
+        </div>
+      </div>
+
+      <div class="sep"></div>
+      <div class="small">列: <span class="hint">① 綴り</span> / <span class="hint">② IPA</span> / <span class="hint">③ カタカナ（IPAに基づくソラン語対応）</span></div>
+
+      <table id="table">
+        <thead>
+          <tr>
+            <th style="width:34%">単語</th>
+            <th style="width:33%">IPA</th>
+            <th style="width:33%">カタカナ</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+
+      <div class="footer">
+        <div>主母音への声調付与、ゼロ頭子音時の綴り変換（j/w/y）、および IPA→カタカナの規則は下のスクリプト内コメントをご参照ください。</div>
+      </div>
+    </div>
+
+    <details class="note">
+      <summary>実装メモ（音素・規則）</summary>
+      <ul>
+        <li>子音: p b m ɸ / t d n ɾ / s z t͡s / ɕ ʑ t͡ɕ / k g h /（ゼロ子音）</li>
+        <li>核: 単母音 a e i o u ü、二重母音（ĭ=ɪ, ŭ=ʊ, 非主 ü=ʏ）、三重母音</li>
+        <li>終子音: n (N), ŋ (Ñ), m (M), l (L), s (S), ʔ (促音)</li>
+        <li>ゼロ頭子音規則: ĭ→j / i→j- / ŭ→w / u→w- / ü系は条件分岐（説明はコード注釈）</li>
+      </ul>
+    </details>
+  </div>
+
+  <script>
+  // ====== RNG（シード可） ======
+  class RNG { constructor(seed){ this.m = 2**32; this.a = 1664525; this.c = 1013904223; this.state = seed>>>0; } next(){ this.state = (this.a*this.state + this.c) % this.m; return this.state / this.m; } }
+  function seedFromString(s){ if(!s) return Math.floor(Math.random()*2**31); let h=2166136261>>>0; for(const ch of s+"~"){ h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h>>>0; }
+
+  // ====== 在庫 ======
+  const ONSETS = ["", "p","b","m","f","t","d","n","r","s","z","c","sh","zh","ch","k","g","x"]; // x=h
+  const IPA_ONSETS = { "": "", p:"p", b:"b", m:"m", f:"ɸ", t:"t", d:"d", n:"n", r:"ɾ", s:"s", z:"z", c:"t͡s", sh:"ɕ", zh:"ʑ", ch:"t͡ɕ", k:"k", g:"ɡ", x:"h" };
+
+  // 母音
+  const V1 = ["a","e","i","o","u","ü"]; // 単母音
+  const V2_end = ["aĭ","eĭ","oĭ","uĭ","aŭ","eŭ","iŭ","oŭ","aü","eü","oü"]; // V+glide
+  const V2_start = ["ĭa","ĭe","ĭo","ĭu","ŭa","ŭe","ŭi","ŭo","üa","üe","üo"]; // glide+V
+  const V3 = ["ĭaŭ","ĭeŭ","ĭoŭ","ŭaĭ","ŭeĭ","ŭoĭ"]; // 三重
+
+  // 終子音列挙
+  const VN_N   = ["an","en","in","on","un","ün"];       // N[n]
+  const V2N    = ["ĭan","ĭen","ĭon","ĭun","ŭan","ŭen","ŭin","ŭon","üan","üen","üon"];
+  const VN_ENG = ["añ","eñ","iñ","oñ","uñ","üñ"];       // Ñ[ŋ]
+  const V2ENG  = ["ĭañ","ĭeñ","ĭoñ","ĭuñ","ŭañ","ŭeñ","ŭiñ","ŭoñ","üañ","üeñ","üoñ"];
+  const VN_M   = ["am","em","im","om","um","üm"];       // M[m]
+  const V2M    = ["ĭam","ĭem","ĭom","ĭum","ŭam","ŭem","ŭim","ŭom","üam","üem","üom"];
+  const VN_L   = ["al","el","il","ol","ul","ül"];       // L[l]
+  const V2L    = ["ĭal","ĭel","ĭol","ĭul","ŭal","ŭel","ŭil","ŭol","üal","üel","üol"];
+  const VN_S   = ["as","es","is","os","us","üs"];       // S[s]
+  const V2S    = ["ĭas","ĭes","ĭos","ĭus","ŭas","ŭes","ŭis","ŭos","üas","ües","üos"];
+  const VN_Q   = ["aq","eq","iq","oq","uq","üq"];       // 促音[ʔ]
+  const V2Q    = ["ĭaq","ĭeq","ĭoq","ĭuq","ŭaq","ŭeq","ŭiq","ŭoq","üaq","üeq","üoq"];
+
+  // 声調
+  const TONES = ["macron","acute","grave","plain"]; // 55,51,15,11
+  const CHAO = { macron:"\u2075\u2075", acute:"\u2075\u00B9", grave:"\u00B9\u2075", plain:"\u00B9\u00B9" };
+
+  // アクセント置換
+  const ACCENT = {
+    a:{macron:"\u0101", acute:"\u00E1", grave:"\u00E0", plain:"a"},
+    e:{macron:"\u0113", acute:"\u00E9", grave:"\u00E8", plain:"e"},
+    i:{macron:"\u012B", acute:"\u00ED", grave:"\u00EC", plain:"i"},
+    o:{macron:"\u014D", acute:"\u00F3", grave:"\u00F2", plain:"o"},
+    u:{macron:"\u016B", acute:"\u00FA", grave:"\u00F9", plain:"u"},
+    "ü":{macron:"\u01D6", acute:"\u01D8", grave:"\u01DC", plain:"\u00FC"},
+    "ĭ":{macron:"ĭ", acute:"ĭ", grave:"ĭ", plain:"ĭ"},
+    "ŭ":{macron:"ŭ", acute:"ŭ", grave:"ŭ", plain:"ŭ"}
+  };
+
+  // 主母音の位置
+  function mainVowelIndex(nuc){
+    if(nuc.length===1) return 0;
+    if(/^([ĭŭü])/.test(nuc)) return 1;           // ĭV/ŭV/üV → 2文字目
+    if(/[ĭŭü]$/.test(nuc)) return 0;             // Vĭ/Vŭ/Vü → 先頭
+    if(V3.includes(nuc)) return 1;                // 三重は中央
+    return 0;
+  }
+
+  // 主母音に声調付与
+  function applyTone(nuc, tone){
+    const idx = mainVowelIndex(nuc);
+    const arr = Array.from(nuc);
+    const base = arr[idx];
+    const rev = {"ā":"a","á":"a","à":"a","ē":"e","é":"e","è":"e","ī":"i","í":"i","ì":"i","ō":"o","ó":"o","ò":"o","ū":"u","ú":"u","ù":"u","ǖ":"ü","ǘ":"ü","ǜ":"ü"};
+    const key = rev[base]||base;
+    if(ACCENT[key]) arr[idx] = ACCENT[key][tone];
+    return arr.join("");
+  }
+
+  // 開音節 nucleus → IPA (ゼロ頭子音の j/w/y は別処理)
+  function nucleusToIPA(nuc){
+    const mapChar = ch => ({
+      "ā":"a","á":"a","à":"a",
+      "ē":"e","é":"e","è":"e",
+      "ī":"i","í":"i","ì":"i",
+      "ō":"o","ó":"o","ò":"o",
+      "ū":"u","ú":"u","ù":"u",
+      "ǖ":"y","ǘ":"y","ǜ":"y",
+      "a":"a","e":"e","i":"i","o":"o","u":"u",
+      "ü": "y",     // ü は [y]／非主は後で ʏ 判定
+      "ĭ":"ɪ","ŭ":"ʊ"
+    })[ch] || ch;
+    const arr = Array.from(nuc);
+    const mi = mainVowelIndex(nuc);
+    return arr.map((ch, i)=>{
+      let b = mapChar(ch);
+      if(b==="y" && i!==mi) b = "ʏ";  // 非主母音のü→ʏ
+      return b;
+    }).join("");
+  }
+
+  // 終子音 IPA
+  const CODA_IPA = {"":"", n:"n", "ñ":"ŋ", m:"m", l:"l", s:"s", q:"ʔ"};
+
+  // ゼロ頭子音: 綴り側（出力文字列）
+  function zeroOnsetSpelling(nucToned, nucPlain, coda){
+    const yPrefixSet = new Set(["", "n","ñ","m","l","s","q"]);
+    if(nucPlain.startsWith("ĭ")) return "j" + nucToned.slice(1);
+    if(nucPlain.startsWith("i")) return "j" + nucToned;
+    if(nucPlain.startsWith("ŭ")) return "w" + nucToned.slice(1);
+    if(nucPlain.startsWith("u")) return "w" + nucToned;
+    if(nucPlain.startsWith("ü")){
+      // ü, ün, üñ, üm, ül, üs, üq → 前に y を置く（音価は [y...] のまま）
+      const base = nucPlain.replace(/[āáàēéèīíìōóòūúùǖǘǜ]/g, s=>({"ā":"a","á":"a","à":"a","ē":"e","é":"e","è":"e","ī":"i","í":"i","ì":"i","ō":"o","ó":"o","ò":"o","ū":"u","ú":"u","ù":"u","ǖ":"ü","ǘ":"ü","ǜ":"ü"}[s]));
+      if(base==="ü" || (base.length===2 && yPrefixSet.has(coda))) return "y"+nucToned;
+      // それ以外（例: üa/üe/üo）→ 先頭の ü を y に置換
+      return "y" + nucToned.slice(1);
+    }
+    return nucToned;
+  }
+
+  // ゼロ頭子音: IPA側（j/w glide を追加｜ü先頭の扱いを分岐）
+  function zeroOnsetIPA(nucPlain, ipaCore){
+    // ĭX / i → j + (X / i)
+    if(nucPlain.startsWith("ĭ")) return {lead:"j", core: ipaCore.replace(/^ɪ/,"") };
+    if(nucPlain.startsWith("i")) return {lead:"j", core: ipaCore};
+    // ŭX / u → w + (X / u)
+    if(nucPlain.startsWith("ŭ")) return {lead:"w", core: ipaCore.replace(/^ʊ/,"") };
+    if(nucPlain.startsWith("u")) return {lead:"w", core: ipaCore};
+    // ü 系
+    if(nucPlain.startsWith("ü")){
+      // ü, ün, üñ, üm, ül, üs, üq → glide なし（音価[y...]）
+      if(/^(ü)(n|ñ|m|l|s|q)?$/.test(nucPlain)) return {lead:"", core: ipaCore};
+      // üa/üe/üo → 先頭ʏを j として扱い、後続主母音へ
+      return {lead:"j", core: ipaCore.replace(/^ʏ/,"") };
+    }
+    return {lead:"", core: ipaCore};
+  }
+
+  // 核カテゴリの重み（複雑ほど低確率）
+  const WEIGHTS = { V1:60, V2_start:25, V2_end:10, V3:5 };
+  function pickWeighted(rng, obj){
+    const total = Object.values(obj).reduce((a,b)=>a+b,0);
+    let t = rng.next()*total; for(const [k,v] of Object.entries(obj)){ if((t-=v)<=0) return k; }
+    return Object.keys(obj)[0];
+  }
+
+  function pickNucleusAndCoda(rng){
+    const cat = pickWeighted(rng, WEIGHTS);
+    if(cat==="V1"){
+      const nu = V1[Math.floor(rng.next()*V1.length)];
+      if(rng.next()<0.5){
+        const types = ["n","ñ","m","l","s","q"]; const c = types[Math.floor(rng.next()*types.length)];
+        return {nu, coda:c};
+      }
+      return {nu, coda:""};
+    }
+    if(cat==="V2_start"){
+      const nu = V2_start[Math.floor(rng.next()*V2_start.length)];
+      if(rng.next()<0.35){
+        const cand = [
+          ["n", new Set(V2N)], ["ñ", new Set(V2ENG)], ["m", new Set(V2M)], ["l", new Set(V2L)], ["s", new Set(V2S)], ["q", new Set(V2Q)]
+        ];
+        const [c, set] = cand[Math.floor(rng.next()*cand.length)];
+        if(set.has(nu+c)) return {nu, coda:c};
+      }
+      return {nu, coda:""};
+    }
+    if(cat==="V2_end"){
+      const nu = V2_end[Math.floor(rng.next()*V2_end.length)];
+      return {nu, coda:""};
+    }
+    const nu = V3[Math.floor(rng.next()*V3.length)];
+    return {nu, coda:""};
+  }
+
+  // 文字列 → 素の母音（トーン除去）
+  function stripTone(s){
+    const map = {"ā":"a","á":"a","à":"a","ē":"e","é":"e","è":"e","ī":"i","í":"i","ì":"i","ō":"o","ó":"o","ò":"o","ū":"u","ú":"u","ù":"u","ǖ":"ü","ǘ":"ü","ǜ":"ü"};
+    return Array.from(s).map(ch=>map[ch]||ch).join("");
+  }
+
+  // IPA→カタカナ（IPAベースのソラン語対応）
+  function ipaToKatakana(ipa){
+    // 末尾の声調（Chao数字）を削除
+    const core = ipa.replace(/[\u00B9\u2075]+$/, "");
+
+    // 1) オンセット認識
+    let onset = ""; let rest = core;
+    const tryOnsets = ["t͡ɕ","t͡s","ɕ","ʑ","p","b","m","ɸ","t","d","n","ɾ","s","z","k","ɡ","h","j","w"]; // 優先順（注意: ɡ=U+0261） // 優先順
+    for(const o of tryOnsets){ if(rest.startsWith(o)){ onset=o; rest=rest.slice(o.length); break; } }
+
+    // 2) コーダ認識
+    let coda=""; const CODA_LIST=["ʔ","s","l","m","ŋ","n"]; // 優先
+    for(const c of CODA_LIST){ if(rest.endsWith(c)){ coda=c; rest=rest.slice(0,-c.length); break; } }
+
+    // 3) 残りは核（母音列）
+    const nucSeq = Array.from(rest); // 例: ["a","ɪ"] 等
+
+    // 4) CV 合成
+    const kanaCV = cvToKana(onset, nucSeq);
+
+    // 5) コーダ付与
+    const tail = codaKana(coda);
+    return kanaCV + tail;
+  }
+
+  function baseVowelKana(v){
+    switch(v){
+      case "a": return "ア"; case "e": return "エ"; case "i": return "イ"; case "o": return "オ"; case "u": return "ウ";
+      case "y": return "ユ"; case "ʏ": return "ュ"; case "ɪ": return "イ"; case "ʊ": return "ウ";
+      default: return "";
+    }
+  }
+
+  function cvToKana(onset, nucSeq){
+    // ゼロ頭子音由来の glide
+    if(onset==="j"){ return yGlideToKana(nucSeq); }
+    if(onset==="w"){ return wGlideToKana(nucSeq); }
+
+    // 先頭の半母音を正規化
+    let seq = Array.from(nucSeq);
+    // 規則: 子音+ʊ+V → 子音+u（例: ɡʊaɪ → グ + ア + イ = グアイ）
+    if(seq.length>=2 && seq[0]==='ʊ'){
+      // 子音がある場合のみ適用（onset != ""）
+      if(onset){ seq[0] = 'u'; }
+      else { /* ゼロ頭子音: 先頭ʊはそのまま母音ウ */ }
+    }
+    // ʏ→y（子音の拗音化: ピュ等）、ɪ→i（ズィ等）
+    if(seq[0]==='ʏ') seq[0]='y';
+    if(seq[0]==='ɪ') seq[0]='i';
+
+    const first = seq[0]||"";
+    const rest = seq.slice(1);
+
+    const make = head => head + rest.map(baseVowelKana).join("");
+
+    // 特殊子音群（ch, sh, zh, ts）
+    const specMap = {
+      "t͡ɕ": {a:"チャ", e:"チェ", i:"チ",  o:"チョ", u:"チュ", y:"チュ"},
+      "ɕ":   {a:"シャ", e:"シェ", i:"シ",  o:"ショ", u:"シュ", y:"シュ"},
+      "ʑ":   {a:"ジャ", e:"ジェ", i:"ジ",  o:"ジョ", u:"ジュ", y:"ジュ"},
+      "t͡s": {a:"ツァ", e:"ツェ", i:"ツィ", o:"ツォ", u:"ツ",   y:"ツュ"}
+    };
+    if(specMap[onset]){
+      const head = specMap[onset][first] || specMap[onset].i;
+      return make(head);
+    }
+
+    // 通常子音
+    const table = {
+      p:{a:"パ", e:"ペ", i:"ピ",   o:"ポ",  u:"プ",  y:"ピュ"},
+      b:{a:"バ", e:"ベ", i:"ビ",   o:"ボ",  u:"ブ",  y:"ビュ"},
+      m:{a:"マ", e:"メ", i:"ミ",   o:"モ",  u:"ム",  y:"ミュ"},
+      ɸ:{a:"ファ",e:"フェ",i:"フィ", o:"フォ", u:"フ",  y:"フュ"},
+      t:{a:"タ", e:"テ", i:"ティ", o:"ト",  u:"トゥ",y:"テュ"},
+      d:{a:"ダ", e:"デ", i:"ディ", o:"ド",  u:"ドゥ",y:"デュ"},
+      n:{a:"ナ", e:"ネ", i:"ニ",   o:"ノ",  u:"ヌ",  y:"ニュ"},
+      ɾ:{a:"ラ", e:"レ", i:"リ",   o:"ロ",  u:"ル",  y:"リュ"},
+      s:{a:"サ", e:"セ", i:"スィ",  o:"ソ",  u:"ス",  y:"スュ"},
+      z:{a:"ザ", e:"ゼ", i:"ズィ",  o:"ゾ",  u:"ズ",  y:"ズュ"},
+      k:{a:"カ", e:"ケ", i:"キ",   o:"コ",  u:"ク",  y:"キュ"},
+      ɡ:{a:"ガ", e:"ゲ", i:"ギ",   o:"ゴ",  u:"グ",  y:"ギュ"},
+      h:{a:"ハ", e:"ヘ", i:"ヒ",   o:"ホ",  u:"フ",  y:"ヒュ"}
+    };
+    const row = table[onset];
+    if(!row){
+      // 子音不明 → 母音のみ
+      const head = baseVowelKana(first);
+      return make(head);
+    }
+    const head = row[first] || baseVowelKana(first);
+    return make(head);
+  }
+
+  function yGlideToKana(nucSeq){
+    const first = nucSeq[0]||"";
+    const map = { a:"ヤ", e:"イェ", i:"イ", o:"ヨ", u:"ユ", y:"ユ" };
+    const head = map[first] || baseVowelKana(first);
+    return head + nucSeq.slice(1).map(baseVowelKana).join("");
+  }
+  function wGlideToKana(nucSeq){
+    const first = nucSeq[0]||"";
+    const map = { a:"ワ", e:"ウェ", i:"ウィ", o:"ウォ", u:"ウ", y:"ウュ" };
+    const head = map[first] || baseVowelKana(first);
+    return head + nucSeq.slice(1).map(baseVowelKana).join("");
+  }
+  function codaKana(c){
+    switch(c){
+      case "n": return "ン";    // N
+      case "ŋ": return "ン";    // Ñ（便宜上）
+      case "m": return "ム";    // M
+      case "l": return "ル";    // L
+      case "s": return "ス";    // S
+      case "ʔ": return "ッ";    // 促音
+      default: return "";
+    }
+  }
+
+  // 1語生成
+  function generateWord(rng, toneStyle){
+    const onset = ONSETS[Math.floor(rng.next()*ONSETS.length)];
+    const {nu, coda} = pickNucleusAndCoda(rng);
+    const tone = TONES[Math.floor(rng.next()*TONES.length)];
+
+    // 綴り
+    const nuToned = applyTone(nu, tone);
+    const spellingCore = (onset==="") ? zeroOnsetSpelling(nuToned, nu, coda) : (onset + nuToned);
+    const spelling = spellingCore + coda;
+
+    // IPA（開音節→核IPA・ゼロ頭子音のglide調整）
+    let ipaOn = IPA_ONSETS[onset];
+    const coreIPA0 = nucleusToIPA(nu);
+    if(onset===""){
+      const {lead, core} = zeroOnsetIPA(nu, coreIPA0);
+      ipaOn = lead || ""; // j/w あるいは空
+      // lead がある場合、onset はそれ（j/w）とする
+      if(lead && ipaOn) ipaOn = lead;
+      var ipaCore = core;
+    } else {
+      var ipaCore = coreIPA0;
+    }
+    const ipaCoda = CODA_IPA[coda]||"";
+    const toneStr = (toneStyle==="chao") ? CHAO[tone] : "";
+    const ipa = `[${(ipaOn+ipaCore+ipaCoda+toneStr)}]`;
+
+    // カタカナ（IPAベース）
+    const kana = ipaToKatakana(ipa.slice(1,-1));
+
+    return {spelling, ipa, kana};
+  }
+
+  function generateTable(N, seedStr, toneStyle){
+    const rng = new RNG(seedFromString(seedStr||""));
+    const rows = Array.from({length:N}, ()=>generateWord(rng, toneStyle));
+    return rows;
+  }
+
+  // ====== UI ======
+  const tbody = document.querySelector('#table tbody');
+  const countEl = document.getElementById('count');
+  const seedEl = document.getElementById('seed');
+  const toneEl = document.getElementById('toneStyle');
+  const btnGen = document.getElementById('btnGen');
+  const btnCsv = document.getElementById('btnCsv');
+  const btnCopy = document.getElementById('btnCopy');
+
+  function render(rows){
+    tbody.innerHTML = "";
+    const frag = document.createDocumentFragment();
+    for(const r of rows){
+      const tr = document.createElement('tr');
+      const td1 = document.createElement('td'); td1.textContent = r.spelling; td1.className = 'mono';
+      const td2 = document.createElement('td'); td2.textContent = r.ipa; td2.className='mono';
+      const td3 = document.createElement('td'); td3.textContent = r.kana;
+      tr.append(td1, td2, td3); frag.appendChild(tr);
+    }
+    tbody.appendChild(frag);
+  }
+
+  function toCSV(rows){
+    const header = ['単語','IPA','カタカナ'];
+    const esc = s => '"'+ String(s).replace(/"/g,'""') +'"';
+    const lines = [header.map(esc).join(',')].concat(rows.map(r=>[r.spelling,r.ipa,r.kana].map(esc).join(',')));
+    return lines.join('\n');
+  }
+
+  btnGen.addEventListener('click',()=>{
+    const N = Math.max(1, Math.min(5000, parseInt(countEl.value||"30",10)));
+    const seed = seedEl.value.trim();
+    const style = toneEl.value;
+    const rows = generateTable(N, seed, style);
+    render(rows);
+    window._lastRows = rows;
+  });
+
+  btnCsv.addEventListener('click',()=>{
+    const rows = window._lastRows || [];
+    if(!rows.length){ alert('まず「生成」を押してください。'); return; }
+    const csv = toCSV(rows);
+    const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'solang_words.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  btnCopy.addEventListener('click',async()=>{
+    const rows = window._lastRows || [];
+    if(!rows.length){ alert('まず「生成」を押してください。'); return; }
+    const text = rows.map(r=>`${r.spelling}\t${r.ipa}\t${r.kana}`).join('\n');
+    try{ await navigator.clipboard.writeText(text); btnCopy.textContent='コピーしました'; setTimeout(()=>btnCopy.textContent='表をコピー',1200);}catch(e){ alert('クリップボードにコピーできませんでした'); }
+  });
+
+  // 初期生成
+  (function(){ const rows = generateTable(30, '', 'chao'); render(rows); window._lastRows = rows; })();
+  </script>
+</body>
+</html>
